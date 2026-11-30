@@ -1386,7 +1386,8 @@ def check_deck_structure(data: dict, file_label: str, hits: list[Hit]) -> None:
                         hint="每页都在底部收一句是模板动作；人只在关键页收。"))
 
     # 8) 糊墙词尾巴（vague_tail）
-    VAGUE = ("进一步", "有效地", "显著地", "更好地", "更加", "充分", "深入", "全面", "合理", "良好", "大量")
+    VAGUE = ("进一步", "有效地", "显著地", "更好地", "更加", "充分", "深入", "全面", "合理", "良好", "大量",
+             "符合直觉", "权衡直觉", "此消彼长", "可以直接搬", "方向一致")
     for i, pg in enumerate(pages, 1):
         txt = visible(pg)
         for v in VAGUE:
@@ -1423,6 +1424,162 @@ def check_deck_structure(data: dict, file_label: str, hits: list[Hit]) -> None:
                             sentence=pair,
                             suggestion="合并或删掉一条；两条要点说同一件事时，留信息量大的那条。",
                             hint="页内两条要点字面或语义高度重合，是「为了凑满四条」的典型痕迹。"))
+
+    # 10) 口语判词跨页复现（catchword_repeat）：同一个口语判词全篇最多一次
+    CATCHWORDS = ("缺一块", "各管一段", "垫底", "看住", "正好是下一步", "可以直接搬", "一句话")
+    for word in CATCHWORDS:
+        pages_with = [i for i, pg in enumerate(body, 1) if word in visible(pg)]
+        if len(pages_with) >= 2:
+            hits.append(Hit(file=file_label, field="全文统计", context="deck",
+                            rule_id="catchword_repeat", rule_name="口语判词全篇多次复用",
+                            severity="medium", matched=f"「{word}」出现在 {len(pages_with)} 页",
+                            sentence=f"第 {'、'.join(str(x) for x in pages_with[:6])} 页",
+                            suggestion="同一个口语判词全篇只留一处；其余换成更具体的说法或直接删。",
+                            hint="「各缺一块」「正好是下一步」这类判词是全文统一口语化调出来的，人的用词不会这么齐。"))
+
+    # 11) 导语计数与要点条数不符（count_mismatch）：说「四项指标」，页面摆了五条
+    num_map = {"一": 1, "两": 2, "二": 2, "三": 3, "四": 4, "五": 5,
+               "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
+    nnoun_re = _re.compile(
+        r"([一二两三四五六七八九十\d])\s*(项|条|个)\s*"
+        r"(指标|边界|要点|结论|问题|不足|启发|建议|收获|步骤|阶段)")
+    for i, pg in enumerate(body, 1):
+        if pg.get("type") in ("chapter", "section", "toc"):
+            continue
+        items_n = sum(1 for it in (pg.get("items") or pg.get("bullets") or pg.get("steps") or []) if it)
+        if items_n < 2:
+            continue
+        for field_name in ("title", "lead"):
+            m = nnoun_re.search(plain(pg.get(field_name)))
+            if not m:
+                continue
+            n_claim = int(m.group(1)) if m.group(1).isdigit() else num_map.get(m.group(1))
+            if n_claim and n_claim != items_n:
+                hits.append(Hit(file=file_label, field=_page_label(i - 1, pg), context="deck",
+                                rule_id="count_mismatch", rule_name="导语计数与要点条数不符",
+                                severity="medium", matched=f"说「{m.group(0)}」，页面 {items_n} 条",
+                                sentence=plain(pg.get(field_name))[:80],
+                                suggestion="要么把数字改对，要么不点数：「各方案拉开差距的方式一致」。",
+                                hint="后加了一条要点没回头改导语的计数，是机器改稿的典型指纹。"))
+
+    # 12) 要点条数太匀（items_count_uniform）：每页都正好 4 条（或 5 条）是批量填表的指纹
+    from collections import Counter as _Counter2
+    bpage_ns = [(i, sum(1 for it in (pg.get("items") or []) if it))
+                for i, pg in enumerate(body, 1)
+                if pg.get("type") == "bullets" and pg.get("layout") != "statement"
+                and sum(1 for it in (pg.get("items") or []) if it) >= 2]
+    if len(bpage_ns) >= 6:
+        cnt2 = _Counter2(n for _, n in bpage_ns)
+        top, num = cnt2.most_common(1)[0]
+        if num / len(bpage_ns) >= 0.7:
+            hits.append(Hit(file=file_label, field="全文统计", context="deck",
+                            rule_id="items_count_uniform", rule_name="每页要点条数太匀",
+                            severity="medium", matched=f"{num}/{len(bpage_ns)} 页都是 {top} 条",
+                            sentence="；".join(f"P{i}" for i, n in bpage_ns if n == top)[:80],
+                            suggestion="让条数起伏：有的页 2–3 条，有的 5–6 条；凑不满就改成 statement 或图页。",
+                            hint="页页同一条数是「每页 4–5 条」规格直接套出来的，人不会这么齐。"))
+
+    # 13) 说明句长度太齐（text_uniform）：bullets 页 t 文本长度标准差过小
+    tlens = []
+    for pg in body:
+        if pg.get("type") != "bullets" or pg.get("layout") == "statement":
+            continue
+        for it in pg.get("items") or []:
+            if isinstance(it, dict):
+                t = plain(it.get("t") or it.get("p"))
+                if 6 <= len(t) <= 80:
+                    tlens.append(len(t))
+    if len(tlens) >= 12:
+        sd = statistics.pstdev(tlens)
+        if sd < 3.5:
+            hits.append(Hit(file=file_label, field="全文统计", context="deck",
+                            rule_id="text_uniform", rule_name="要点说明长度太齐",
+                            severity="medium", matched=f"{len(tlens)} 句，标准差 {sd:.1f}",
+                            sentence=f"长度 {min(tlens)}–{max(tlens)} 字",
+                            suggestion="让说明长短错开：有的 10 字内，有的 30 字带条件或从句。",
+                            hint="每条都是 18–24 字，是同一把尺子量出来的。"))
+
+    # 14) 元标签复用（schema_label）：一句话/代价/收益/为什么有效 这类写手组织词
+    META = ("一句话", "为什么有效", "为什么重要", "代价", "收益", "小结", "亮点", "优缺点")
+    meta_pages: dict = {}
+    for i, pg in enumerate(body, 1):
+        for key in ("items", "bullets", "blocks", "steps"):
+            for it in pg.get(key) or []:
+                if isinstance(it, dict):
+                    for kk in ("k", "h"):
+                        v = plain(it.get(kk))
+                        if v in META:
+                            meta_pages.setdefault(v, set()).add(i)
+    multi = {v: ps for v, ps in meta_pages.items() if len(ps) >= 2}
+    if multi:
+        hits.append(Hit(file=file_label, field="全文统计", context="deck",
+                        rule_id="schema_label", rule_name="元标签全篇复用",
+                        severity="medium",
+                        matched="、".join(f"「{v}」×{len(ps)} 页" for v, ps in list(multi.items())[:4]),
+                        sentence="；".join(f"「{v}」第 {sorted(ps)[:4]} 页" for v, ps in list(multi.items())[:3]),
+                        suggestion="元标签换成内容词：组织词是写给自己的，不是给观众的信息；同一元标签全篇最多一次。",
+                        hint="「一句话」「代价/收益」是同一套写作模板在页面间搬运的痕迹。"))
+    elif meta_pages:
+        singles = "、".join(f"「{v}」第 {sorted(ps)[0]} 页" for v, ps in meta_pages.items())
+        hits.append(Hit(file=file_label, field="全文统计", context="deck",
+                        rule_id="schema_label", rule_name="元标签（写手组织词）",
+                        severity="low", matched=singles[:80], sentence=singles[:120],
+                        suggestion="能换成内容词就换：「一句话」删掉直接写结论，「代价」写「多算了什么」。",
+                        hint="元标签偶尔用一次没关系；能具体就具体。"))
+
+    # 15) 近义复读（motif_fuzzy）：换了几个词再说一遍。字例 bigram + IDF 余弦，
+    #     不需要 embedding 模型；抓「不用重新训练大网络 ↔ 不用重训大网络」这类换装金句。
+    import math as _math
+    clauses_all = [c for c in clause_pages if len(c) >= 8]
+    if len(clauses_all) >= 10:
+        dfs: dict = {}
+        for c in clauses_all:
+            for j in range(len(c) - 1):
+                g = c[j:j + 2]
+                dfs[g] = dfs.get(g, 0) + 1
+        total_c = max(len(clauses_all), 1)
+
+        def _vec(c):
+            return {c[j:j + 2]: _math.log(total_c / dfs[c[j:j + 2]]) for j in range(len(c) - 1)}
+
+        vecs = {c: _vec(c) for c in clauses_all}
+
+        def _cos(u, v):
+            num = sum(w * v.get(g, 0.0) for g, w in u.items())
+            da = _math.sqrt(sum(w * w for w in u.values()))
+            db = _math.sqrt(sum(w * w for w in v.values()))
+            return num / (da * db) if da and db else 0.0
+
+        clist = list(clauses_all)
+        fuzzy = []
+        for a in range(len(clist)):
+            for b in range(a + 1, len(clist)):
+                ca, cb = clist[a], clist[b]
+                # 术语包含（「和速率与感知SNR」⊂「…SNR冲突」）是正常复用，不算换装
+                if ca in cb or cb in ca:
+                    continue
+                s = _cos(vecs[ca], vecs[cb])
+                if s >= 0.62:
+                    fuzzy.append((s, ca, cb))
+        if fuzzy:
+            fuzzy.sort(key=lambda x: -x[0])
+            shown = []
+            seen_pairs = set()
+            for s, ca, cb in fuzzy[:8]:
+                key = tuple(sorted((ca[:6], cb[:6])))
+                if key in seen_pairs:
+                    continue
+                seen_pairs.add(key)
+                pages = sorted(clause_pages[ca] | clause_pages[cb])
+                shown.append(f"{ca[:14]} ↔ {cb[:14]}（第 {'、'.join(str(x) for x in pages[:3])} 页）")
+                if len(shown) >= 3:
+                    break
+            hits.append(Hit(file=file_label, field="全文统计", context="deck",
+                            rule_id="motif_fuzzy", rule_name="近义复读（换词再说一遍）",
+                            severity="medium", matched=f"{len(fuzzy)} 对相似句",
+                            sentence="；".join(shown)[:150],
+                            suggestion="同一个意思全篇只展开一次：其余位置引用前一页、给更具体的数字，或换个角度说。",
+                            hint="字面不同、用词几乎一样的成对句子，是同一句金句在换装。"))
 
 
 def extract_content_units(data: dict) -> list[tuple[str, str, str]]:

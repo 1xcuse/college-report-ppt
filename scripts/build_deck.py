@@ -991,10 +991,29 @@ def _item_marker(e, i, x, y, layout):
         e.append(rect(f"m{i}", x, y + 7, 9, 9, P("accent")))
 
 
+def _takeaway_dupe(tk_text, items):
+    """收束句与任一要点说明句字面重合过高 → 视为复读（渲染层自动省略，不算内容损失）。"""
+    tk = _plain(tk_text)
+    if len(tk) < 6:
+        return False
+    tb = {tk[j:j + 2] for j in range(len(tk) - 1)}
+    for it in items or []:
+        t = _plain(it.get("t") or it.get("p")) if isinstance(it, dict) else _plain(it)
+        if len(t) < 6:
+            continue
+        ib = {t[j:j + 2] for j in range(len(t) - 1)}
+        if len(tb & ib) / max(len(tb), 1) >= 0.45:
+            return True
+    return False
+
+
 def p_bullets(pg, total, num):
     e = chrome(pg, num, total)
     layout = pg.get("layout") or "rows"
     items = [it for it in (pg.get("items") or []) if it]
+    if layout == "statement":
+        # 破格页：整页一句结论，不需要 items
+        return _bullets_statement(pg, total, num, e, items)
     if not items:
         WARNINGS.warn("bullets 页没有 items：" + str(pg.get("title")))
         return page(e, "content", pg.get("notes", ""))
@@ -1046,8 +1065,26 @@ def p_bullets(pg, total, num):
     if pg.get("tag"):
         e.append(txt("tag", 760, 92, 144, 16, pg["tag"], 10, P("gray"), align=("right", "top")))
     if pg.get("takeaway"):
-        e.append(txt("takeaway", MARGIN, 448, 848, 22, str(pg["takeaway"]), 12.5,
-                     mix(P("gray"), P("ink"), 0.25), lh=1.4))
+        if _takeaway_dupe(str(pg["takeaway"]), items):
+            WARNINGS.warn("第 %d 页 takeaway 在复述要点，已自动省略" % num)
+        else:
+            e.append(txt("takeaway", MARGIN, 448, 848, 22, str(pg["takeaway"]), 12.5,
+                         mix(P("gray"), P("ink"), 0.25), lh=1.4))
+    return page(e, "content", pg.get("notes", ""))
+
+
+def _bullets_statement(pg, total, num, e, items):
+    """破格页：整页只放一句结论，打破「每页都是要点行」的均匀节奏；全篇 1–2 页为宜。"""
+    text = str(pg.get("statement") or (items[0].get("t") if items else "") or "")
+    if not text:
+        text = str(pg.get("title") or "")
+        WARNINGS.warn("statement 页没有文案，退用标题：" + str(pg.get("title")))
+    size = 24 if len(text) <= 30 else 20
+    e.append(txt("statement", MARGIN + 40, 190, 768, 140, text, size, P("ink"),
+                 lh=1.7, motion="fade"))
+    src = str(pg.get("source") or "")
+    if src:
+        e.append(txt("src", MARGIN + 40, 348, 768, 20, src, 11, P("gray")))
     return page(e, "content", pg.get("notes", ""))
 
 
@@ -1144,8 +1181,11 @@ def p_text(pg, total, num):
                      align=("justify", "top"), lh=1.8))
         y = yy + hgt + 18
     if pg.get("takeaway"):
-        e.append(txt("takeaway", MARGIN, 448, 848, 22, str(pg["takeaway"]), 12.5,
-                     mix(P("gray"), P("ink"), 0.25), lh=1.4))
+        if _takeaway_dupe(str(pg["takeaway"]), blocks):
+            WARNINGS.warn("第 %d 页 takeaway 在复述要点，已自动省略" % num)
+        else:
+            e.append(txt("takeaway", MARGIN, 448, 848, 22, str(pg["takeaway"]), 12.5,
+                         mix(P("gray"), P("ink"), 0.25), lh=1.4))
     return page(e, "content", pg.get("notes", ""))
 
 
@@ -1934,6 +1974,60 @@ def validate_content(content):
                             worst, pair = jac, "%s / %s" % (texts[a][:16], texts[b][:16])
                 if worst >= 0.55:
                     WARNINGS.warn("第 %d 页两条要点高度相似（%.2f）：%s；合并或删一条" % (i, worst, pair))
+        # 口语判词跨页复现：同一个口语判词全篇最多一次
+        for word in ("缺一块", "各管一段", "垫底", "看住", "正好是下一步", "可以直接搬", "一句话"):
+            pages_with = [j for j, p2 in enumerate(body, 1) if word in _visible_text(p2)]
+            if len(pages_with) >= 2:
+                WARNINGS.warn("口语判词「%s」出现在 %d 页（第 %s 页）；全篇只留一处"
+                              % (word, len(pages_with), "、".join(str(x) for x in pages_with[:6])))
+        # 导语计数与要点条数不符：说「四项指标」，页面摆了五条——机器改稿指纹
+        num_map = {"一": 1, "两": 2, "二": 2, "三": 3, "四": 4, "五": 5,
+                   "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
+        nnoun_re = re.compile(
+            r"([一二两三四五六七八九十\d])\s*(项|条|个)\s*"
+            r"(指标|边界|要点|结论|问题|不足|启发|建议|收获|步骤|阶段)")
+        for j, p2 in enumerate(body, 1):
+            if p2.get("type") in ("chapter", "section", "toc"):
+                continue
+            items_n = sum(1 for it in (p2.get("items") or p2.get("bullets") or p2.get("steps") or []) if it)
+            if items_n < 2:
+                continue
+            for fname in ("title", "lead"):
+                m = nnoun_re.search(_plain(p2.get(fname)))
+                if not m:
+                    continue
+                n_claim = int(m.group(1)) if m.group(1).isdigit() else num_map.get(m.group(1))
+                if n_claim and n_claim != items_n:
+                    WARNINGS.warn("第 %d 页说「%s」但页面摆了 %d 条；改数字或别点数"
+                                  % (j, m.group(0), items_n))
+        # 要点条数太匀：每页都正好 4 条（或 5 条）是批量填表的指纹
+        bpage_ns = [(j, sum(1 for it in (p2.get("items") or []) if it))
+                    for j, p2 in enumerate(body, 1)
+                    if p2.get("type") == "bullets" and p2.get("layout") != "statement"
+                    and sum(1 for it in (p2.get("items") or []) if it) >= 2]
+        if len(bpage_ns) >= 6:
+            bcnt = {}
+            for _, bn in bpage_ns:
+                bcnt[bn] = bcnt.get(bn, 0) + 1
+            btop = max(bcnt, key=bcnt.get)
+            if bcnt[btop] / len(bpage_ns) >= 0.7:
+                WARNINGS.warn("%d/%d 页都是 %d 条要点；让条数起伏，或改 statement/图页"
+                              % (bcnt[btop], len(bpage_ns), btop))
+        # 元标签复用：一句话/代价/收益 这类写手组织词
+        META = ("一句话", "为什么有效", "为什么重要", "代价", "收益", "小结", "亮点", "优缺点")
+        meta_pages = {}
+        for j, p2 in enumerate(body, 1):
+            for key in ("items", "bullets", "blocks", "steps"):
+                for it in p2.get(key) or []:
+                    if isinstance(it, dict):
+                        for kk in ("k", "h"):
+                            v = _plain(it.get(kk))
+                            if v in META:
+                                meta_pages.setdefault(v, set()).add(j)
+        for v, ps in meta_pages.items():
+            if len(ps) >= 2:
+                WARNINGS.warn("元标签「%s」出现在 %d 页（第 %s 页）；换成内容词，全篇最多一次"
+                              % (v, len(ps), "、".join(str(x) for x in sorted(ps)[:6])))
         if n_takeaway >= 4:
             WARNINGS.warn("%d 页都带收束句（takeaway）；只给重点页收 2–3 页，其余删掉" % n_takeaway)
         repeats = sorted((c for c, ps in clause_pages.items() if len(ps) >= 2), key=len, reverse=True)

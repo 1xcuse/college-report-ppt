@@ -118,7 +118,7 @@
  "layout": "rows", "tag": "方法对比", "notes": "…"}
 ```
 
-- `items` 3–5 条，`k` 加粗、`t` 正常；`layout`：`rows`（上下行）/ `cards`（横向卡片）/ `split`（左要点右图，配 `fig`）。
+- `items` 3–5 条（全篇允许 2–5 条波动，别每页都正好同一条数），`k` 加粗、`t` 正常；`layout`：`rows`（上下行）/ `cards`（横向卡片）/ `split`（左要点右图，配 `fig`）/ `statement`（破格页：整页只放一句结论，写在 `statement` 字段或首条 `t`，配 `source` 可选出处；全篇 1–2 页，用来打断「页页都是要点行」的节奏）。
 - 可选 `num` 字段（`"18%"`）显示为大字数字徽标；可选 `items[].tag`。
 - academic 皮肤：行首品牌色小方块；campus：编号圆点；modern：细线条目；bold：左侧粗色条。
 

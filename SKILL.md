@@ -3,7 +3,7 @@ name: college-report-ppt
 description: 生成全国本科院校通用的中文汇报 PPT（组会文献/进展、个人课程汇报、开题/中期、毕业答辩、项目竞赛）。开始前用本地网页向导弹窗收集学校/姓名/身份/汇报目的并匹配学校模板；从论文或材料提炼分条列点内容，带页面转场与入场动画，自动生成详细演讲稿 .docx，并做「说人话」检查。Use when the user asks for 组会汇报、文献汇报、组会进展、课程汇报、开题报告、中期检查、毕业答辩、项目汇报，或要求套学校模板、把论文做成汇报、写演讲稿、PPT 说得让人能看懂。
 metadata:
   license: MIT
-  version: "2.1.1"
+  version: "2.2.1"
   bundle: "PPT 技能包 v2.0.0"
   displayName: "学院汇报 PPT v2（全国本科院校 · 论文提炼 · 演讲稿）"
   requires:
@@ -219,17 +219,17 @@ PY
 3. **语气要有波动**：技术描述可以偏书面（「受式 (6f) 约束」），解释再口语；同一个口语判词（垫底/各缺一块/看住）全篇最多一次。
 4. **计数词克制**：「三条结论，四个缺口，三处可迁移」一页最多 2 个量词；结构性计数（章节号、对比方案个数）不算。
 5. **标签长短错开**：同页不要 4 个以上同一句式的短标签（全是四字、全是「XX 可复用」、全带「更」字都算）；名词、动宾、问句混着来。
-6. **收束句只给重点页**：`takeaway`（页面底部收束行）全篇最多 3 页；生成器不加任何前缀，文案里也不要写「小结：」。
+6. **收束句只给重点页**：`takeaway`（页面底部收束行）全篇最多 3 页；生成器不加任何前缀，文案里也不要写「小结：」；与要点重合过高的收束句会被生成器自动省略并告警。
 7. **金句全篇只说一次**：封面副题那句结论不要再搬进正文页、小结或致谢。
 8. **工作备注不上屏**：`请再核对 / 待确认 / 占位 / 引用前` 这类写手提示由 `build_deck.py` 自动剔到讲稿备注，不要把内部核对清单留在页面上。
 
 `humanize_lint.py` 查两层：
 - 词句层：数字对仗过多（high）、导语覆盖率 >60%（medium）、连续 6 页都有导语（medium）、标题长度太匀（medium）、导语句式太单一（medium）、内部备注上屏（high）。
-- 页面骨架层（`check_deck_structure`）：同页 ≥4 个同构短标签、标签共用词缀（「更×4」「可复用×3」）、单页计数词 ≥3、过渡页副题同模板（箭头链/数字串）、同一句跨页复读、≥3 个「…的影响」式标题、导语复述要点名词、≥4 页收束句、页内要点高度相似、糊墙词收尾。`build_deck.py --check-only` 与 `make_deck.py --verify` 也会做同源检查并告警。
+- 页面骨架层（`check_deck_structure`）：同页 ≥4 个同构短标签、标签共用词缀（「更×4」「可复用×3」）、单页计数词 ≥3、过渡页副题同模板（箭头链/数字串）、同一句跨页复读、≥3 个「…的影响」式标题、导语复述要点名词、≥4 页收束句、页内要点高度相似、口语判词全篇多次复用（「缺一块」「正好是下一步」全篇只许一次）、导语计数与要点条数不符（说「四项指标」页面摆了五条）、每页要点条数太匀（≥70% 页同一条数）、要点说明长度太齐、元标签复用（「一句话」「代价/收益」全篇只许一次）、近义复读（换词再说一遍的字例 bigram 相似句）、糊墙词收尾。`build_deck.py --check-only` 与 `make_deck.py --verify` 也会做同源检查并告警。
 
 ## 页型速查（详见 format_spec.md）
 
-`cover`（自动）/ `paper_card`（自动）/ `toc`（自动）/ `chapter` / `bullets`（核心：分条列点，layout=rows|cards|split）/ `keynums` / `text` / `left_fig` / `fig_bullets` / `big_fig` / `two_figs` / `table` / `formula` / `compare` / `timeline` / `pipeline` / `quote` / `art`（装饰图页）/ `summary` / `roadmap` / `qa` / `thanks`
+`cover`（自动）/ `paper_card`（自动）/ `toc`（自动）/ `chapter` / `bullets`（核心：分条列点，layout=rows|cards|split|statement 破格页）/ `keynums` / `text` / `left_fig` / `fig_bullets` / `big_fig` / `two_figs` / `table` / `formula` / `compare` / `timeline` / `pipeline` / `quote` / `art`（装饰图页）/ `summary` / `roadmap` / `qa` / `thanks`
 
 文案上限：标题 ≤22 字；要点核心词 ≤10 字、说明 ≤46 字；`lead` ≤40 字；备注 ≤120 字。超了生成器会警告。
 
